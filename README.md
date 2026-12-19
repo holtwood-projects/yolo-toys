@@ -4,32 +4,39 @@
 
 # YOLO-Toys
 
-> A multi-model visual inference service that unifies YOLOv8, DETR, OWL-ViT, Grounding DINO, and BLIP behind FastAPI + WebSocket interfaces.
+A FastAPI service for trying several vision models through one HTTP and WebSocket interface. It covers YOLOv8, DETR, OWL-ViT, Grounding DINO, and BLIP, and includes a small browser frontend for live inference.
 
-![YOLO-Toys interface preview](docs/screenshot.png)
+![YOLO-Toys interface](docs/screenshot.png)
 
-## Getting Started
+## API
 
-### Docker
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /infer` | Detection, segmentation, pose, and open-vocabulary inference |
+| `POST /caption` | BLIP image captioning |
+| `POST /vqa` | BLIP visual question answering |
+| `GET /models` | Available models |
+| `GET /labels` | Class labels |
+| `WS /ws` | Streaming inference |
+| `GET /metrics` | Prometheus metrics |
+| `GET /health` | Health check |
 
-```bash
-docker run -p 8000:8000 ghcr.io/holtwood-projects/yolo-toys:latest
-```
+## Models and hardware
 
-Open <http://localhost:8000>.
+The built-in examples include:
 
-### GPU
+- YOLOv8 detection, segmentation, and pose models
+- `facebook/detr-resnet-50`
+- `google/owlvit-base-patch32` and Grounding DINO for zero-shot / open-vocabulary detection
+- BLIP captioning and visual question answering models
 
-The default image runs on CPU. For NVIDIA GPUs, build the CUDA image and set `DEVICE=cuda:0`:
+CPU-only use is practical for small YOLO and BLIP models, but latency depends heavily on the host and input size. OWL-ViT and Grounding DINO are much heavier on CPU and benefit much more from a CUDA GPU.
 
-```bash
-docker build -f deployments/docker/Dockerfile.cuda -t yolo-toys:cuda .
-docker run --gpus all -p 8000:8000 -e DEVICE=cuda:0 yolo-toys:cuda
-```
+Memory use grows with concurrency and with the number of cached models. On small machines, keep `MAX_CONCURRENCY` low and reduce `MODEL_CACHE_MAXSIZE` if needed.
 
-`deployments/docker/docker-compose.yml` ships a commented-out `app-gpu` service and CPU memory limits you can adapt. Model weights are downloaded from Hugging Face on first use and cached in the `model-cache` volume.
+## Local development
 
-### Local Development
+Requires Python 3.11 or newer.
 
 ```bash
 git clone https://github.com/holtwood-projects/yolo-toys.git
@@ -39,56 +46,54 @@ bash scripts/dev.sh setup
 make run
 ```
 
-## API
-
-| Endpoint | Purpose |
-| --- | --- |
-| `POST /infer` | Detection / segmentation / pose / open-vocabulary inference |
-| `POST /caption` | BLIP image captioning |
-| `POST /vqa` | BLIP visual question answering |
-| `GET /models` | Model list |
-| `GET /labels` | Class labels |
-| `WS /ws` | Real-time streaming inference |
-| `GET /metrics` | Prometheus metrics |
-| `GET /health` | Health check |
-
-## Supported Models
-
-| Family | Examples | Tasks |
-| --- | --- | --- |
-| YOLOv8 | `yolov8n.pt`, `yolov8n-seg.pt`, `yolov8n-pose.pt` | detect / segment / pose |
-| DETR | `facebook/detr-resnet-50` | detect |
-| OWL-ViT / Grounding DINO | `google/owlvit-base-patch32` | zero-shot detection |
-| BLIP | `Salesforce/blip-image-captioning-base`, `Salesforce/blip-vqa-base` | caption / vqa |
-
-## Hardware Requirements (Self-Hosting)
-
-Approximate fp32 estimates, including the ~1 GB PyTorch runtime baseline. Weights are downloaded on first use; multiple models stay cached (`MODEL_CACHE_MAXSIZE`, default 10), so budget RAM/VRAM for the sum of the models you actually use.
-
-| Model | Weights download | Recommended RAM (CPU) | VRAM (GPU) |
-| --- | --- | --- | --- |
-| `yolov8n.pt` (detect / seg / pose) | ~10 MB | ~2 GB | ~2 GB |
-| `yolov8s.pt` (default) | ~25 MB | ~2 GB | ~2 GB |
-| `facebook/detr-resnet-50` | ~170 MB | ~2.5 GB | ~2.5 GB |
-| `google/owlvit-base-patch32` (zero-shot) | ~600 MB | ~3 GB | ~3 GB |
-| Grounding DINO (tiny) | ~700 MB | ~4 GB | ~4 GB |
-| `Salesforce/blip-image-captioning-base` | ~1 GB | ~3 GB | ~3 GB |
-| `Salesforce/blip-vqa-base` | ~1.5 GB | ~4 GB | ~4 GB |
-
-Practical guidance:
-
-- **CPU-only is fine for the YOLO/BLIP defaults** (≥4 GB RAM); expect roughly a second per image at 640 px. OWL-ViT and Grounding DINO are noticeably slower on CPU — a GPU is strongly recommended for them.
-- **Any 4 GB+ CUDA GPU covers the default model set**; multi-model workloads or larger batch/stream inference benefit from 6-8 GB.
-- The service enforces `MAX_UPLOAD_MB` and `MAX_CONCURRENCY`; peak memory scales with concurrency × active model size. Keep `MAX_CONCURRENCY` low on small hosts.
-
-## Development Commands
+Useful checks:
 
 ```bash
-make lint       # 代码检查
-make format     # 自动格式化
-make test       # 测试
-make typecheck  # 类型检查
+make lint
+make format
+make test
+make typecheck
 ```
+
+## Docker
+
+Release images are published to GHCR. Pull and run the CPU image:
+
+```bash
+docker pull ghcr.io/holtwood-projects/yolo-toys:0.1.1
+docker run --rm -p 8000:8000 -e SKIP_WARMUP=1 ghcr.io/holtwood-projects/yolo-toys:0.1.1
+```
+
+To build it locally instead:
+
+```bash
+docker build -f deployments/docker/Dockerfile --target runtime -t yolo-toys:cpu .
+docker run --rm -p 8000:8000 -e SKIP_WARMUP=1 yolo-toys:cpu
+```
+
+Or use the compose file, which also keeps the model cache in a named volume:
+
+```bash
+docker compose up -d --build
+```
+
+For a CUDA host with the NVIDIA Container Toolkit installed:
+
+```bash
+docker pull ghcr.io/holtwood-projects/yolo-toys:0.1.1-cuda
+docker run --rm --gpus all -p 8000:8000 -e SKIP_WARMUP=1 ghcr.io/holtwood-projects/yolo-toys:0.1.1-cuda
+```
+
+Or build the CUDA image locally:
+
+```bash
+docker build -f deployments/docker/Dockerfile.cuda --target runtime -t yolo-toys:cuda .
+docker run --rm --gpus all -p 8000:8000 -e SKIP_WARMUP=1 yolo-toys:cuda
+```
+
+The CUDA image uses PyTorch's cu121 wheels, so the host NVIDIA driver must support CUDA 12.1 or newer.
+
+Model weights are downloaded on first use unless a registered YOLO weight file with the same name already exists under `weights/`; compose stores later downloads in its `model-cache` volume. `SKIP_WARMUP=1` makes the container start quickly and defers model loading to the first inference request.
 
 ## License
 
@@ -101,32 +106,39 @@ make typecheck  # 类型检查
 
 # YOLO-Toys
 
-> 把 YOLOv8、DETR、OWL-ViT、Grounding DINO、BLIP 统一到 FastAPI + WebSocket 接口下的多模型视觉推理服务。
+一个用 FastAPI 写的多模型视觉推理服务，把 YOLOv8、DETR、OWL-ViT、Grounding DINO 和 BLIP 放到同一组 HTTP / WebSocket 接口后面，并带一个简单的浏览器实时推理页面。
 
-![YOLO-Toys 界面预览](docs/screenshot.png)
+![YOLO-Toys 界面](docs/screenshot.png)
 
-## 快速开始
+## API
 
-### Docker
+| 接口 | 用途 |
+| --- | --- |
+| `POST /infer` | 检测、分割、姿态和开放词汇推理 |
+| `POST /caption` | BLIP 图像描述 |
+| `POST /vqa` | BLIP 视觉问答 |
+| `GET /models` | 可用模型列表 |
+| `GET /labels` | 类别标签 |
+| `WS /ws` | 流式推理 |
+| `GET /metrics` | Prometheus 指标 |
+| `GET /health` | 健康检查 |
 
-```bash
-docker run -p 8000:8000 ghcr.io/holtwood-projects/yolo-toys:latest
-```
+## 模型和硬件
 
-打开 <http://localhost:8000>。
+内置示例包括：
 
-### GPU
+- YOLOv8 检测、分割和姿态模型
+- `facebook/detr-resnet-50`
+- 用于零样本 / 开放词汇检测的 `google/owlvit-base-patch32` 和 Grounding DINO
+- BLIP 图像描述与视觉问答模型
 
-默认镜像跑 CPU。有 NVIDIA 显卡时，构建 CUDA 镜像并设置 `DEVICE=cuda:0`：
+小规模 YOLO 和 BLIP 模型可以在纯 CPU 环境下试用，但延迟很受机器性能和输入尺寸影响。OWL-ViT 和 Grounding DINO 在 CPU 上重得多，更适合使用 CUDA GPU。
 
-```bash
-docker build -f deployments/docker/Dockerfile.cuda -t yolo-toys:cuda .
-docker run --gpus all -p 8000:8000 -e DEVICE=cuda:0 yolo-toys:cuda
-```
+内存占用会随并发数和缓存模型数增加。机器较小时，可以降低 `MAX_CONCURRENCY`，必要时再调小 `MODEL_CACHE_MAXSIZE`。
 
-`deployments/docker/docker-compose.yml` 内置了注释掉的 `app-gpu` 服务与 CPU 内存限制，按需打开调整。模型权重首次使用时从 Hugging Face 下载，缓存在 `model-cache` 卷中。
+## 本地开发
 
-### 本地开发
+需要 Python 3.11 或更高版本。
 
 ```bash
 git clone https://github.com/holtwood-projects/yolo-toys.git
@@ -136,57 +148,55 @@ bash scripts/dev.sh setup
 make run
 ```
 
-## API
-
-| 入口 | 作用 |
-| --- | --- |
-| `POST /infer` | 检测 / 分割 / 姿态 / 开放词汇推理 |
-| `POST /caption` | BLIP 图像描述 |
-| `POST /vqa` | BLIP 视觉问答 |
-| `GET /models` | 模型列表 |
-| `GET /labels` | 类别标签 |
-| `WS /ws` | 实时流式推理 |
-| `GET /metrics` | Prometheus 指标 |
-| `GET /health` | 健康检查 |
-
-## 支持的模型
-
-| 家族 | 示例 | 任务 |
-| --- | --- | --- |
-| YOLOv8 | `yolov8n.pt`、`yolov8n-seg.pt`、`yolov8n-pose.pt` | detect / segment / pose |
-| DETR | `facebook/detr-resnet-50` | detect |
-| OWL-ViT / Grounding DINO | `google/owlvit-base-patch32` | 零样本检测 |
-| BLIP | `Salesforce/blip-image-captioning-base`、`Salesforce/blip-vqa-base` | caption / vqa |
-
-## 硬件需求（自部署）
-
-以下为 fp32 的近似估算，已包含约 1 GB 的 PyTorch 运行时基线。权重首次使用时下载；已加载的模型会驻留缓存（`MODEL_CACHE_MAXSIZE`，默认 10 个），内存/显存请按"实际会用到的模型之和"预留。
-
-| 模型 | 权重下载体积 | 内存（CPU 推理） | 显存（GPU 推理） |
-| --- | --- | --- | --- |
-| `yolov8n.pt`（detect / seg / pose） | 约 10 MB | 约 2 GB | 约 2 GB |
-| `yolov8s.pt`（默认） | 约 25 MB | 约 2 GB | 约 2 GB |
-| `facebook/detr-resnet-50` | 约 170 MB | 约 2.5 GB | 约 2.5 GB |
-| `google/owlvit-base-patch32`（零样本） | 约 600 MB | 约 3 GB | 约 3 GB |
-| Grounding DINO（tiny） | 约 700 MB | 约 4 GB | 约 4 GB |
-| `Salesforce/blip-image-captioning-base` | 约 1 GB | 约 3 GB | 约 3 GB |
-| `Salesforce/blip-vqa-base` | 约 1.5 GB | 约 4 GB | 约 4 GB |
-
-实操建议：
-
-- **只用 YOLO/BLIP 默认模型时 CPU 完全够用**（内存 ≥4 GB）；640 px 输入下单张图约一秒级。OWL-ViT 和 Grounding DINO 在 CPU 上明显偏慢——这两个强烈建议上 GPU。
-- **任何 4 GB 以上显存的 CUDA 显卡都能覆盖默认模型组合**；多模型并存或批量/流式推理建议 6-8 GB。
-- 服务受 `MAX_UPLOAD_MB` 与 `MAX_CONCURRENCY` 约束；峰值内存约为"并发数 × 所用模型体积"，小机器请调低 `MAX_CONCURRENCY`。
-
-## 开发命令
+常用检查：
 
 ```bash
-make lint       # 代码检查
-make format     # 自动格式化
-make test       # 测试
-make typecheck  # 类型检查
+make lint
+make format
+make test
+make typecheck
 ```
 
-## 开源协议
+## Docker
+
+发布镜像在 GHCR 上。拉取并运行 CPU 镜像：
+
+```bash
+docker pull ghcr.io/holtwood-projects/yolo-toys:0.1.1
+docker run --rm -p 8000:8000 -e SKIP_WARMUP=1 ghcr.io/holtwood-projects/yolo-toys:0.1.1
+```
+
+如果想本地构建：
+
+```bash
+docker build -f deployments/docker/Dockerfile --target runtime -t yolo-toys:cpu .
+docker run --rm -p 8000:8000 -e SKIP_WARMUP=1 yolo-toys:cpu
+```
+
+也可以使用 compose；它会用命名卷保存模型缓存：
+
+```bash
+docker compose up -d --build
+```
+
+如果 CUDA 主机已经安装 NVIDIA Container Toolkit：
+
+```bash
+docker pull ghcr.io/holtwood-projects/yolo-toys:0.1.1-cuda
+docker run --rm --gpus all -p 8000:8000 -e SKIP_WARMUP=1 ghcr.io/holtwood-projects/yolo-toys:0.1.1-cuda
+```
+
+也可以本地构建 CUDA 镜像：
+
+```bash
+docker build -f deployments/docker/Dockerfile.cuda --target runtime -t yolo-toys:cuda .
+docker run --rm --gpus all -p 8000:8000 -e SKIP_WARMUP=1 yolo-toys:cuda
+```
+
+CUDA 镜像使用 PyTorch cu121 版本，宿主机 NVIDIA 驱动需要支持 CUDA 12.1 或更新版本。
+
+模型权重默认在首次使用时下载；如果 `weights/` 下已经有同名的已注册 YOLO 权重文件，则优先使用它。compose 会把后续下载保存在 `model-cache` 卷里。`SKIP_WARMUP=1` 可以让容器快速启动，把模型加载推迟到第一次推理请求。
+
+## 许可证
 
 [MIT](LICENSE)

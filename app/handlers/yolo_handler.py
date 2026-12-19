@@ -4,6 +4,7 @@ YOLO 模型处理器 - 检测 / 分割 / 姿态估计
 
 import logging
 import time
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -19,6 +20,16 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+_WEIGHTS_DIR = Path(__file__).resolve().parents[2] / "weights"
+
+
+def _resolve_weight_path(model_id: str) -> str:
+    """优先使用项目 weights/ 中预置的注册模型权重；不存在时交给 Ultralytics 下载。"""
+    if not model_id.endswith(".pt") or Path(model_id).name != model_id:
+        return model_id
+    candidate = _WEIGHTS_DIR / model_id
+    return str(candidate) if candidate.is_file() else model_id
+
 
 class YOLOHandler(BaseHandler):
     """处理所有 YOLO 系列模型（detect / segment / pose）"""
@@ -28,7 +39,7 @@ class YOLOHandler(BaseHandler):
             from ultralytics import YOLO  # pyright: ignore[reportPrivateImportUsage]
         except ImportError as exc:
             raise RuntimeError("ultralytics not installed") from exc
-        return YOLO(model_id), None
+        return YOLO(_resolve_weight_path(model_id)), None
 
     def _infer_impl(
         self,

@@ -1,90 +1,77 @@
-# CUDA-enabled Docker image for GPU inference
-# Build: docker build -f Dockerfile.cuda -t yolo-toys:cuda .
+# CUDA-enabled image using PyTorch wheels with bundled CUDA runtime libraries.
+# Build: docker build -f deployments/docker/Dockerfile.cuda -t yolo-toys:cuda .
 # Run: docker run --gpus all -p 8000:8000 yolo-toys:cuda
 
 # ---- Stage 1: Dependencies ----
-FROM nvidia/cuda:13.3.1-runtime-ubuntu22.04 AS deps
+FROM python:3.11-slim-bookworm AS deps
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    DEBIAN_FRONTEND=noninteractive
+    PIP_DISABLE_PIP_VERSION_CHECK=1
 
 WORKDIR /build
 
-# Install Python and build dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3.11 \
-    python3-pip \
-    python3.11-venv \
     build-essential \
-    libgl1-mesa-glx \
-    libglib2.0-0 \
-    libsm6 \
-    libxext6 \
-    libxrender-dev \
-    libgomp1 \
-    && ln -sf /usr/bin/python3.11 /usr/bin/python3 \
-    && ln -sf /usr/bin/python3 /usr/bin/python \
-    && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
-
-# Copy and install requirements
-COPY requirements.txt ./
-RUN pip install --no-cache-dir --upgrade pip setuptools wheel \
-    && pip install --prefix=/install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cu121 \
-    && pip install --prefix=/install --no-cache-dir -r requirements.txt
-
-# ---- Stage 2: Runtime ----
-FROM nvidia/cuda:13.3.1-runtime-ubuntu22.04 AS runtime
-
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PORT=8000 \
-    HF_HOME=/app/.cache/huggingface \
-    TORCH_HOME=/app/.cache/torch \
-    CUDA_HOME=/usr/local/cuda \
-    PATH=${CUDA_HOME}/bin:${PATH} \
-    LD_LIBRARY_PATH=${CUDA_HOME}/lib64:${LD_LIBRARY_PATH} \
-    DEVICE=cuda:0 \
-    UVICORN_WORKERS=1
-
-# Install runtime dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3.11 \
-    python3-pip \
-    libgl1-mesa-glx \
+    libgl1 \
     libglib2.0-0 \
     libsm6 \
     libxext6 \
     libxrender1 \
     libgomp1 \
+    libmagic1 \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:${PATH}"
+
+COPY requirements.txt ./
+RUN pip install --upgrade pip setuptools wheel \
+    && pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121 \
+    && python -c "import torch, torchvision; open('torch-pins.txt', 'w').write(f'torch=={torch.__version__}\ntorchvision=={torchvision.__version__}\n')" \
+    && pip install -r requirements.txt -c torch-pins.txt --extra-index-url https://download.pytorch.org/whl/cu121
+
+# ---- Stage 2: Runtime ----
+FROM python:3.11-slim-bookworm AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:${PATH}" \
+    PORT=8000 \
+    HF_HOME=/app/.cache/huggingface \
+    TORCH_HOME=/app/.cache/torch \
+    DEVICE=cuda:0 \
+    NVIDIA_VISIBLE_DEVICES=all \
+    UVICORN_WORKERS=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgl1 \
+    libglib2.0-0 \
+    libsm6 \
+    libxext6 \
+    libxrender1 \
+    libgomp1 \
+    libmagic1 \
     curl \
-    && ln -sf /usr/bin/python3.11 /usr/bin/python3 \
-    && ln -sf /usr/bin/python3 /usr/bin/python \
-    && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* \
-    && apt-get clean
+    && rm -rf /var/lib/apt/lists/*
 
-# Copy installed packages
-COPY --from=deps /install /usr/local
+COPY --from=deps /opt/venv /opt/venv
 
-# Create non-root user
 RUN groupadd -r appuser && useradd -r -g appuser -d /app appuser \
     && mkdir -p /app/.cache \
     && chown -R appuser:appuser /app
 
 WORKDIR /app
 
-# Copy application files
-COPY --chown=appuser:appuser yolov8*.pt ./ 2>/dev/null || true
 COPY --chown=appuser:appuser app ./app
 COPY --chown=appuser:appuser frontend ./frontend
+COPY --chown=appuser:appuser weights ./weights
 
 USER appuser
 
-# Health check
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-    CMD curl -f http://localhost:${PORT}/health || exit 1
+    CMD curl -f "http://localhost:${PORT}/health" || exit 1
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers ${UVICORN_WORKERS:-1}"]
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers ${UVICORN_WORKERS:-1}"]

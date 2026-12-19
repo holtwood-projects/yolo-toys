@@ -89,6 +89,7 @@ jobs:
         with:
           context: .
           file: ./deployments/docker/Dockerfile
+          target: runtime
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
@@ -113,6 +114,7 @@ jobs:
         with:
           context: .
           file: ./deployments/docker/Dockerfile.cuda
+          target: runtime
           platforms: linux/amd64
           push: true
           tags: ${{ steps.meta-cuda.outputs.tags }}

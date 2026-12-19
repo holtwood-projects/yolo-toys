@@ -7,13 +7,15 @@ YOLOHandler 单元测试 - 测试 YOLO 模型的加载和推理逻辑
 - 参数传递和结果解析
 """
 
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
 
-from app.handlers.yolo_handler import YOLOHandler
+from app.handlers import yolo_handler as yolo_module
+from app.handlers.yolo_handler import YOLOHandler, _resolve_weight_path
 from app.params import InferenceParams
 
 # ------------------------------------------------------------------
@@ -94,6 +96,24 @@ def mock_pose_result():
 def test_image():
     """创建测试图像"""
     return np.zeros((480, 640, 3), dtype=np.uint8)
+
+
+def test_resolve_weight_path_prefers_weights_dir(tmp_path, monkeypatch):
+    """weights/ 中存在同名注册权重时优先使用本地文件"""
+    weights = tmp_path / "weights"
+    weights.mkdir()
+    (weights / "yolov8n.pt").write_bytes(b"placeholder")
+    monkeypatch.setattr(yolo_module, "_WEIGHTS_DIR", weights)
+
+    assert Path(_resolve_weight_path("yolov8n.pt")) == weights / "yolov8n.pt"
+
+
+def test_resolve_weight_path_falls_back_to_model_id(tmp_path, monkeypatch):
+    """没有本地权重时保留模型 ID，让 Ultralytics 走默认下载逻辑"""
+    monkeypatch.setattr(yolo_module, "_WEIGHTS_DIR", tmp_path / "weights")
+
+    assert _resolve_weight_path("yolov8n.pt") == "yolov8n.pt"
+    assert _resolve_weight_path("nested/yolov8n.pt") == "nested/yolov8n.pt"
 
 
 # ------------------------------------------------------------------

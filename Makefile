@@ -72,11 +72,11 @@ run:
 # Docker commands
 .PHONY: docker-build
 docker-build:
-	docker build -f $(DOCKERFILE) -t $(DOCKER_IMAGE) .
+	docker build -f $(DOCKERFILE) --target runtime -t $(DOCKER_IMAGE) .
 
 .PHONY: docker-build-cuda
 docker-build-cuda:
-	docker build -f deployments/docker/Dockerfile.cuda -t yolo-toys:cuda .
+	docker build -f deployments/docker/Dockerfile.cuda --target runtime -t yolo-toys:cuda .
 
 .PHONY: docker-run
 docker-run:
